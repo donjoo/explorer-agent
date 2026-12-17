@@ -1,8 +1,8 @@
-import json
 from dataclasses import dataclass
 from typing import Callable
 
-from agentlib.llm import LLM, ToolCall
+from agentlib.llm import LLM
+from agentlib.tools import ToolRegistry
 
 
 @dataclass
@@ -16,16 +16,17 @@ class Agent:
     def __init__(
         self,
         llm: LLM,
-        tools: dict[str, Callable[..., str]],
+        tools: ToolRegistry | dict[str, Callable[..., str]],
         system_prompt: str,
         max_steps: int = 20,
         tool_schemas: list[dict] | None = None,
     ):
         self.llm = llm
-        self.tools = tools
+        # A plain {name: callable} dict is wrapped, so the registry is the only place tools run.
+        self.tools = tools if isinstance(tools, ToolRegistry) else ToolRegistry.from_mapping(tools)
         self.system_prompt = system_prompt
         self.max_steps = max_steps
-        self.tool_schemas = tool_schemas or []
+        self.tool_schemas = tool_schemas if tool_schemas is not None else self.tools.schemas()
         self.transcript: list[dict] = []
 
     def run(self, task: str) -> RunResult:
@@ -44,7 +45,7 @@ class Agent:
                 self.transcript.append({
                     "role": "tool",
                     "tool_call_id": tool_call.id,
-                    "content": self._execute(tool_call),
+                    "content": self.tools.execute(tool_call.name, tool_call.arguments),
                 })
 
         return RunResult(status="max_steps", output=None, steps=self.max_steps)
@@ -52,19 +53,3 @@ class Agent:
     def _view(self) -> list[dict]:
         """Messages sent to the model. Whole transcript for now; M3 plugs in here."""
         return list(self.transcript)
-
-    def _execute(self, tool_call: ToolCall) -> str:
-        """Run one tool call. Every failure becomes an "Error: ..." string for the model."""
-        tool = self.tools.get(tool_call.name)
-        if tool is None:
-            return f"Error: unknown tool '{tool_call.name}'"
-        try:
-            args = json.loads(tool_call.arguments or "{}")
-        except json.JSONDecodeError as e:
-            return f"Error: invalid JSON arguments for '{tool_call.name}': {e}"
-        if not isinstance(args, dict):
-            return f"Error: arguments for '{tool_call.name}' must be a JSON object"
-        try:
-            return str(tool(**args))
-        except Exception as e:
-            return f"Error: {type(e).__name__}: {e}"
