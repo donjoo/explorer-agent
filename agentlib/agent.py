@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Callable
 
+from agentlib.context import ContextManager
 from agentlib.llm import LLM
 from agentlib.tools import ToolRegistry
 
@@ -20,6 +21,7 @@ class Agent:
         system_prompt: str,
         max_steps: int = 20,
         tool_schemas: list[dict] | None = None,
+        context: ContextManager | None = None,
     ):
         self.llm = llm
         # A plain {name: callable} dict is wrapped, so the registry is the only place tools run.
@@ -27,6 +29,7 @@ class Agent:
         self.system_prompt = system_prompt
         self.max_steps = max_steps
         self.tool_schemas = tool_schemas if tool_schemas is not None else self.tools.schemas()
+        self.context = context
         self.transcript: list[dict] = []
 
     def run(self, task: str) -> RunResult:
@@ -51,5 +54,7 @@ class Agent:
         return RunResult(status="max_steps", output=None, steps=self.max_steps)
 
     def _view(self) -> list[dict]:
-        """Messages sent to the model. Whole transcript for now; M3 plugs in here."""
+        """Messages sent to the model: the managed view if a ContextManager is set, else the whole transcript."""
+        if self.context is not None:
+            return self.context.build(self.transcript)
         return list(self.transcript)
